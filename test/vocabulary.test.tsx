@@ -33,10 +33,17 @@ const spelling = (id: string, source: string, target: string, applied: number, e
   examples,
 });
 
+const page = (items: unknown[], total = items.length, offset = 0, limit = 25) => ({
+  items,
+  total,
+  offset,
+  limit,
+});
+
 const quiet = {
   Me: () => ({ me: person }),
-  Glossary: () => ({ glossary: [] }),
-  Spellings: () => ({ spellings: [] }),
+  GlossaryPage: () => ({ glossaryPage: page([]) }),
+  SpellingsPage: () => ({ spellingsPage: page([]) }),
 };
 
 describe('the vocabulary app', () => {
@@ -48,7 +55,8 @@ describe('the vocabulary app', () => {
     ];
     const { client, calls } = fakeApi({
       ...quiet,
-      Glossary: () => ({ glossary: names }),
+      // likho-api sorts: the most heard first.
+      GlossaryPage: () => ({ glossaryPage: page([...names].sort((a, b) => b.heard - a.heard)) }),
       UpsertGlossaryTerm: (v) => {
         const input = v.input as { term: string; language: string; note: string };
         const added = term('gls_4', input.term, 0, { language: input.language, note: input.note });
@@ -87,8 +95,8 @@ describe('the vocabulary app', () => {
   it('shows how often a spelling was applied, with the lines it was applied to', async () => {
     const { client, calls } = fakeApi({
       ...quiet,
-      Spellings: () => ({
-        spellings: [
+      SpellingsPage: () => ({
+        spellingsPage: page([
           spelling('spl_1', 'नीम', 'Neem', 2, [
             {
               recordingId: 'rec_1',
@@ -99,7 +107,7 @@ describe('the vocabulary app', () => {
             },
           ]),
           spelling('spl_2', 'कल तक', 'by tomorrow', 0),
-        ],
+        ]),
       }),
       UpsertSpelling: () => ({ upsertSpelling: spelling('spl_2', 'कल तक', 'by tomorrow', 0) }),
     });
@@ -141,7 +149,13 @@ describe('the vocabulary app', () => {
         csv: 'term,language\nनीम,hi\nतुलसी,hi\n',
       }),
     );
-    expect(await within(section).findByRole('status')).toHaveTextContent('2 added, 1 updated.');
+    await waitFor(() =>
+      expect(
+        within(section)
+          .getAllByRole('status')
+          .map((s) => s.textContent),
+      ).toContain('2 added, 1 updated.'),
+    );
 
     await u.click(within(section).getByRole('button', { name: 'Export CSV' }));
     await waitFor(() =>
@@ -153,11 +167,70 @@ describe('the vocabulary app', () => {
     );
   });
 
+  it('asks likho-api for one page at a time: search, filters, order and pages', async () => {
+    const all = Array.from({ length: 60 }, (_, i) => spelling(`spl_${i}`, `शब्द${i}`, `word${i}`, 60 - i));
+    const { client, calls } = fakeApi({
+      ...quiet,
+      SpellingsPage: (v) => {
+        const { offset, limit, filter } = v as {
+          offset: number;
+          limit: number;
+          filter: { query?: string; enabled?: boolean };
+        };
+        const found = all.filter(
+          (s) =>
+            (!filter.query || s.target.includes(filter.query)) &&
+            (filter.enabled === undefined || s.enabled === filter.enabled),
+        );
+        return { spellingsPage: page(found.slice(offset, offset + limit), found.length, offset, limit) };
+      },
+    });
+    renderAt('/vocabulary', <App />, client);
+    const section = (await screen.findByRole('heading', { name: 'Spellings' })).closest('section')!;
+    const pages = within(section).getByRole('navigation', { name: 'Pages of spellings' });
+    expect(await within(pages).findByText('1–25 of 60')).toBeInTheDocument();
+    expect(within(pages).getByText('Page 1 of 3')).toBeInTheDocument();
+    expect(calls.find((c) => c.name === 'SpellingsPage')?.variables).toEqual({
+      filter: {},
+      sort: 'MOST_USED',
+      offset: 0,
+      limit: 25,
+    });
+    // Only one page of rows is in the page: a header and 25 entries.
+    expect(within(section).getAllByRole('row')).toHaveLength(26);
+
+    const u = userEvent.setup();
+    await u.click(within(pages).getByRole('button', { name: 'Next page' }));
+    expect(await within(pages).findByText('26–50 of 60')).toBeInTheDocument();
+    expect(within(section).getByText('word25')).toBeInTheDocument();
+    expect(within(section).queryByText('word0')).not.toBeInTheDocument();
+
+    // A search goes back to the first page, and is asked for once typing pauses.
+    await u.type(within(section).getByRole('searchbox', { name: 'Search spellings' }), 'word5');
+    expect(await within(pages).findByText('1–11 of 11')).toBeInTheDocument();
+    expect(calls.filter((c) => c.name === 'SpellingsPage').at(-1)?.variables).toMatchObject({
+      filter: { query: 'word5' },
+      offset: 0,
+    });
+
+    await u.selectOptions(within(section).getByLabelText('Show spellings that are'), 'false');
+    await u.selectOptions(within(section).getByLabelText('Order spellings by'), 'A_TO_Z');
+    await waitFor(() =>
+      expect(calls.filter((c) => c.name === 'SpellingsPage').at(-1)?.variables).toEqual({
+        filter: { query: 'word5', enabled: false },
+        sort: 'A_TO_Z',
+        offset: 0,
+        limit: 25,
+      }),
+    );
+    expect(await within(section).findByText('No spellings match.')).toBeInTheDocument();
+  });
+
   it('a viewer reads but cannot change anything', async () => {
     const { client } = fakeApi({
       ...quiet,
       Me: () => ({ me: { ...person, role: 'viewer' } }),
-      Glossary: () => ({ glossary: [term('gls_1', 'नीम', 3)] }),
+      GlossaryPage: () => ({ glossaryPage: page([term('gls_1', 'नीम', 3)]) }),
     });
     renderAt('/vocabulary', <App />, client);
     const section = (await screen.findByRole('heading', { name: 'Glossary' })).closest('section')!;
