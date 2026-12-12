@@ -3,18 +3,21 @@ import { Button } from '@likho-ai/ui';
 import {
   useDeleteGlossaryTerm,
   useExportGlossaryCsv,
-  useGlossary,
   useImportGlossaryCsv,
   useUpsertGlossaryTerm,
   type GlossaryTerm,
 } from '@likho-ai/web-sdk';
 import { X } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { card, failed, field, languageWord, when } from '../lib/format';
+import { firstPage, isFiltered, useGlossaryPage } from '../lib/pages';
 import { CsvTools } from './CsvTools';
+import { Pager, Toolbar } from './PageControls';
 
 export function Glossary({ canChange }: { canChange: boolean }) {
-  const glossary = useGlossary();
+  const [ask, setAsk] = useState(firstPage);
+  const glossary = useGlossaryPage(ask);
+  const terms = glossary.data?.items ?? [];
   const save = useUpsertGlossaryTerm();
   const remove = useDeleteGlossaryTerm();
   const importCsv = useImportGlossaryCsv();
@@ -22,12 +25,6 @@ export function Glossary({ canChange }: { canChange: boolean }) {
   const [term, setTerm] = useState('');
   const [language, setLanguage] = useState('hi');
   const [note, setNote] = useState('');
-
-  // The names heard most come first; the rest in alphabetical order.
-  const terms = useMemo(
-    () => [...(glossary.data ?? [])].sort((a, b) => b.heard - a.heard || a.term.localeCompare(b.term)),
-    [glossary.data],
-  );
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -111,7 +108,14 @@ export function Glossary({ canChange }: { canChange: boolean }) {
         </p>
       )}
 
-      <table className="mt-4 w-full text-left text-sm">
+      <Toolbar what="glossary" placeholder="Search names and notes" ask={ask} onAsk={setAsk} />
+      {glossary.error && (
+        <p role="alert" className={failed}>
+          {glossary.error.message}
+        </p>
+      )}
+
+      <table className="mt-4 w-full text-left text-sm" aria-busy={glossary.isFetching}>
         <thead className="text-ink-3">
           <tr>
             <th className="py-2 pr-4 font-medium">Name</th>
@@ -169,12 +173,19 @@ export function Glossary({ canChange }: { canChange: boolean }) {
           {glossary.isSuccess && terms.length === 0 && (
             <tr>
               <td colSpan={7} className="py-3 text-ink-3">
-                No names yet.
+                {isFiltered(ask) ? 'No names match.' : 'No names yet.'}
               </td>
             </tr>
           )}
         </tbody>
       </table>
+      <Pager
+        what="glossary"
+        ask={ask}
+        onAsk={setAsk}
+        total={glossary.data?.total ?? 0}
+        loading={glossary.isFetching}
+      />
     </section>
   );
 }

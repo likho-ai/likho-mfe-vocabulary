@@ -4,28 +4,25 @@ import {
   useDeleteSpelling,
   useExportSpellingsCsv,
   useImportSpellingsCsv,
-  useSpellings,
   useUpsertSpelling,
   type Spelling,
 } from '@likho-ai/web-sdk';
-import { useMemo, useState, type FormEvent } from 'react';
+import { Fragment, useState, type FormEvent } from 'react';
 import { card, failed, field, when } from '../lib/format';
+import { firstPage, isFiltered, useSpellingsPage } from '../lib/pages';
 import { CsvTools } from './CsvTools';
+import { Pager, Toolbar } from './PageControls';
 
 export function Spellings({ canChange }: { canChange: boolean }) {
-  const spellings = useSpellings();
+  const [ask, setAsk] = useState(firstPage);
+  const spellings = useSpellingsPage(ask);
+  const entries = spellings.data?.items ?? [];
   const save = useUpsertSpelling();
   const remove = useDeleteSpelling();
   const importCsv = useImportSpellingsCsv();
   const exportCsv = useExportSpellingsCsv();
   const [source, setSource] = useState('');
   const [target, setTarget] = useState('');
-
-  const entries = useMemo(
-    () =>
-      [...(spellings.data ?? [])].sort((a, b) => b.applied - a.applied || a.source.localeCompare(b.source)),
-    [spellings.data],
-  );
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -94,7 +91,19 @@ export function Spellings({ canChange }: { canChange: boolean }) {
         </p>
       )}
 
-      <table className="mt-4 w-full text-left text-sm">
+      <Toolbar
+        what="spellings"
+        placeholder="Search heard-as or written-as, e.g. ऑर्डर or order"
+        ask={ask}
+        onAsk={setAsk}
+      />
+      {spellings.error && (
+        <p role="alert" className={failed}>
+          {spellings.error.message}
+        </p>
+      )}
+
+      <table className="mt-4 w-full text-left text-sm" aria-busy={spellings.isFetching}>
         <thead className="text-ink-3">
           <tr>
             <th className="py-2 pr-4 font-medium">Heard as</th>
@@ -110,8 +119,8 @@ export function Spellings({ canChange }: { canChange: boolean }) {
         </thead>
         <tbody>
           {entries.map((entry) => (
-            <>
-              <tr key={entry.id} className={`border-t border-line ${entry.enabled ? '' : 'text-ink-3'}`}>
+            <Fragment key={entry.id}>
+              <tr className={`border-t border-line ${entry.enabled ? '' : 'text-ink-3'}`}>
                 <td className="py-2 pr-4" lang="hi">
                   {entry.source}
                 </td>
@@ -142,7 +151,7 @@ export function Spellings({ canChange }: { canChange: boolean }) {
                 </td>
               </tr>
               {entry.examples.length > 0 && (
-                <tr key={`${entry.id}-examples`} className="text-xs">
+                <tr className="text-xs">
                   <td colSpan={7} className="pb-2 pr-4">
                     <details>
                       <summary className="cursor-pointer text-ink-3">
@@ -166,17 +175,24 @@ export function Spellings({ canChange }: { canChange: boolean }) {
                   </td>
                 </tr>
               )}
-            </>
+            </Fragment>
           ))}
           {spellings.isSuccess && entries.length === 0 && (
             <tr>
               <td colSpan={7} className="py-3 text-ink-3">
-                No spellings yet.
+                {isFiltered(ask) ? 'No spellings match.' : 'No spellings yet.'}
               </td>
             </tr>
           )}
         </tbody>
       </table>
+      <Pager
+        what="spellings"
+        ask={ask}
+        onAsk={setAsk}
+        total={spellings.data?.total ?? 0}
+        loading={spellings.isFetching}
+      />
     </section>
   );
 }
